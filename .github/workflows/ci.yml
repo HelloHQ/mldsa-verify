@@ -38,3 +38,37 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
+
+  openssl-interop:
+    name: OpenSSL 3.5 cross-check
+    runs-on: ubuntu-latest
+    env:
+      # Official source release, verified against its published SHA-256.
+      OPENSSL_VERSION: "3.5.10"
+      OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+      OPENSSL_PREFIX: ${{ github.workspace }}/.openssl
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache OpenSSL build
+        id: openssl-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.OPENSSL_PREFIX }}
+          key: openssl-${{ env.OPENSSL_VERSION }}-${{ env.OPENSSL_SHA256 }}-${{ runner.os }}-${{ runner.arch }}
+      - name: Build OpenSSL from the pinned source release
+        if: steps.openssl-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz"
+          echo "${OPENSSL_SHA256}  openssl-${OPENSSL_VERSION}.tar.gz" | sha256sum -c -
+          tar xzf "openssl-${OPENSSL_VERSION}.tar.gz"
+          cd "openssl-${OPENSSL_VERSION}"
+          ./Configure --prefix="$OPENSSL_PREFIX" --libdir=lib no-docs no-tests
+          make -j"$(nproc)"
+          make install_sw
+      # Both directions: OpenSSL signs and the crate verifies, and the crate
+      # signs and OpenSSL verifies (ML-DSA-65, the crate's only parameter set).
+      - name: Sign with one, verify with the other
+        run: |
+          export LD_LIBRARY_PATH="$OPENSSL_PREFIX/lib"
+          OPENSSL="$OPENSSL_PREFIX/bin/openssl" scripts/openssl-interop.sh
