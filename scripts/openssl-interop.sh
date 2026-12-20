@@ -56,7 +56,16 @@ printf 'a' >m_short
 "$OPENSSL" rand 1024 >m_1k
 "$OPENSSL" rand 1048576 >m_1m
 for i in $(seq 0 255); do printf "\\x$(printf %02x "$i")"; done >m_bytes
-MSGS="m_empty m_short m_1k m_1m m_bytes"
+MSGS="m_short m_1k m_1m m_bytes"
+# OpenSSL 3.5's pkeyutl cannot sign or verify a zero-length input ("Could not
+# allocate 0 bytes for oneshot sign/verify buffer"); later releases can. The
+# empty message is cross-checked only where the OpenSSL in use supports it.
+"$OPENSSL" genpkey -algorithm $ALG -out probe.key
+if "$OPENSSL" pkeyutl -sign -inkey probe.key -rawin -in m_empty -out probe.sig 2>/dev/null; then
+  MSGS="m_empty $MSGS"
+else
+  echo "note: this OpenSSL cannot sign an empty input; the empty message is not cross-checked"
+fi
 
 ossl_sign() { # key msg out [extra pkeyopts...]
   local key=$1 msg=$2 out=$3; shift 3
